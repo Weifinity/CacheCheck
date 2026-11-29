@@ -1,0 +1,11 @@
+node_modules/
+dist/
+site/
+*.log
+.DS_Store
+
+# Keys and local calibration data never belong in the repo.
+.env
+.env.*
+*.key
+calibration/raw/

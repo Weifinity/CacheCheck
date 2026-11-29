@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src *; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>CacheCheck · 中转站缓存透传检测</title>
+  <meta name="description" content="填入中转站地址和 Key，检测它有没有把提示词缓存真实透传给上游、命中率多少、不透传每月多花多少。Key 只在你的浏览器里使用。">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./">CacheCheck</a>
+      <a class="top-link" href="https://github.com/Weifinity/CacheCheck" rel="noopener">GitHub 源码</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <h1>中转站的缓存，是真的吗？</h1>
+      <p class="lead">中转站都说缓存命中 90%，但你没法验证。CacheCheck 用一段全新的随机内容连发几次请求，告诉你三件事：缓存有没有透传给上游、你自己的内容命中了多少、不透传的话每月要多花多少。</p>
+      <ul class="trust">
+        <li>Key 只在你的浏览器里使用，直接发给你填写的站点，不经过任何服务器</li>
+        <li>代码开源，页面不加载任何第三方脚本</li>
+        <li>对所有站点一视同仁，不做排行</li>
+      </ul>
+    </section>
+
+    <section class="card" id="form-card">
+      <form id="form" autocomplete="off" novalidate>
+        <div class="grid">
+          <label class="field span-2">
+            <span>站点地址</span>
+            <input id="base-url" type="url" inputmode="url" placeholder="https://example.com" required spellcheck="false">
+            <small>带不带 /v1 都可以</small>
+          </label>
+          <label class="field span-2">
+            <span>API Key</span>
+            <input id="api-key" type="password" placeholder="sk-..." required spellcheck="false" autocomplete="off">
+            <small>只保存在这个页面的内存里，关掉页面就没了</small>
+          </label>
+          <label class="field">
+            <span>模型</span>
+            <div class="inline">
+              <input id="model" list="model-list" placeholder="例如 claude-sonnet-4-5" required spellcheck="false">
+              <button type="button" id="fetch-models" class="ghost">获取列表</button>
+            </div>
+            <datalist id="model-list"></datalist>
+            <small id="models-hint">测你实际在用的模型，缓存是按模型分开的</small>
+          </label>
+          <label class="field">
+            <span>协议</span>
+            <select id="protocol">
+              <option value="auto">按模型自动选择</option>
+              <option value="anthropic">Claude（/v1/messages，Claude Code 用这个）</option>
+              <option value="responses">OpenAI Responses（/v1/responses，Codex 用这个）</option>
+              <option value="chat">OpenAI Chat（/v1/chat/completions）</option>
+            </select>
+            <small id="protocol-hint"></small>
+          </label>
+        </div>
+        <details class="advanced">
+          <summary>高级选项</summary>
+          <div class="grid">
+            <label class="field">
+              <span>检测深度</span>
+              <select id="depth">
+                <option value="standard">标准（约 8 千 token 前缀）</option>
+                <option value="deep">深度（约 3 万 token 前缀，额外比较首字延迟，费用约 4 倍）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Claude 协议鉴权头</span>
+              <select id="auth">
+                <option value="x-api-key">x-api-key（默认）</option>
+                <option value="bearer">Authorization: Bearer</option>
+              </select>
+            </label>
+            <label class="check">
+              <input id="stream" type="checkbox" checked>
+              <span>使用流式请求（可以测首字延迟；站点不支持时会自动改用非流式）</span>
+            </label>
+          </div>
+        </details>
+        <p class="estimate" id="estimate"></p>
+        <div class="actions">
+          <button type="submit" id="start" class="primary">开始检测</button>
+          <button type="button" id="cancel" class="ghost" hidden>取消</button>
+        </div>
+        <p class="error" id="form-error" hidden></p>
+      </form>
+    </section>
+
+    <section class="card" id="progress-card" hidden>
+      <h2>检测过程</h2>
+      <p class="muted" id="progress-note"></p>
+      <div class="table-wrap">
+        <table class="requests">
+          <thead>
+            <tr><th>请求</th><th>用途</th><th>总输入</th><th>缓存读取</th><th>缓存写入</th><th>耗时</th><th>状态</th></tr>
+          </thead>
+          <tbody id="request-rows"></tbody>
+        </table>
+      </div>
+      <ul class="notes" id="run-notes"></ul>
+    </section>
+
+    <section class="card" id="cli-card" hidden>
+      <h2>浏览器无法直接访问这个站点</h2>
+      <p id="cli-reason">站点没有允许浏览器跨域调用，或者用的是 http 地址。请改用命令行版，结论完全一样：</p>
+      <pre class="code" id="cli-command"></pre>
+      <div class="actions">
+        <button type="button" class="ghost" id="copy-cli">复制命令</button>
+      </div>
+      <p class="muted">需要 Node.js 18 以上（装了 Claude Code 或 Codex 的电脑一般都有）。Key 从环境变量读取，不要直接写进命令，以免留在命令历史里。</p>
+    </section>
+
+    <section class="card" id="result-card" hidden>
+      <div class="verdict" id="verdict">
+        <div class="verdict-text">
+          <p class="verdict-label">检测结论</p>
+          <h2 id="verdict-title"></h2>
+          <p id="verdict-summary"></p>
+          <p class="badge warn" id="injection-badge" hidden></p>
+        </div>
+        <div class="metric" id="hit-metric">
+          <span class="metric-value" id="hit-rate">-</span>
+          <span class="metric-label">命中率<br>只算你自己的内容</span>
+        </div>
+      </div>
+      <h3>检查项</h3>
+      <ul class="checks" id="checks"></ul>
+
+      <div class="cost" id="cost-box">
+        <h3>每月多花多少</h3>
+        <div class="grid">
+          <label class="field">
+            <span>你在这个站点每月花多少</span>
+            <input id="spend" type="number" min="0" step="1" value="100">
+          </label>
+          <label class="field">
+            <span>主要用来跑</span>
+            <select id="profile">
+              <option value="claude-code">Claude Code</option>
+              <option value="codex">Codex</option>
+            </select>
+          </label>
+        </div>
+        <p class="cost-result" id="cost-result"></p>
+        <p class="muted">按典型用量估算：Claude Code 的输入约 79% 是缓存读取，读取按原价 0.1 倍计费、写入按 1.25 倍；Codex 读取按 0.1 倍。实际比例因人而异，只作参考。</p>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="ghost" id="download">下载完整报告（JSON）</button>
+        <button type="button" class="ghost" id="copy-summary">复制结果摘要</button>
+        <label class="check compact"><input type="checkbox" id="hide-host" checked><span>摘要里隐藏站点地址</span></label>
+      </div>
+      <p class="muted" id="copy-status"></p>
+    </section>
+
+    <section class="card how">
+      <h2>检测原理</h2>
+      <p>每次检测都随机生成一段全新的长文本作为前缀，最前面的内容每次都不同，所以它不可能被任何人提前缓存过。然后依次发送：</p>
+      <ol>
+        <li><b>冷启动</b>：新前缀第一次发送，缓存读取应该是 0。如果显示命中，要么站点在请求前面加了内容，要么缓存数字是编的。</li>
+        <li><b>重复</b>：同一段前缀再发一次，应该读到整段前缀的缓存。</li>
+        <li><b>对照</b>：换一段长度不同的全新前缀，应该不命中。两段前缀的长度差还能算出每次请求有没有被多塞内容。</li>
+        <li><b>再重复</b>：确认缓存稳定。时有时无，通常是站点在多个上游账号之间轮流转发。</li>
+      </ol>
+      <p>命中率只算你自己发的内容：站点或上游加进去的提示词即使被缓存了，也不计入。</p>
+      <h3>查不出来的情况</h3>
+      <ul>
+        <li>站点连返回的用量数字一起改写、把注入的部分扣掉时，用量字段上看不出来。</li>
+        <li>站点识别出检测请求、只对检测请求区别对待。</li>
+        <li>站点没有用上游缓存，却按缓存规律自己计算并伪造数字。深度模式的首字延迟可以作为旁证。</li>
+      </ul>
+      <p class="muted">每次检测约 3 万输入 token，其中大部分应按缓存价计费，按站点价格扣费。</p>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>MIT 开源 · <a href="https://github.com/Weifinity/CacheCheck" rel="noopener">GitHub</a> · 由 <a href="https://cheapai.info/?utm_source=cachecheck&amp;utm_medium=tool&amp;utm_campaign=footer" rel="noopener">CheapAI</a> 开源维护</p>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

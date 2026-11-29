@@ -1,0 +1,36 @@
+{
+  "name": "cachecheck",
+  "version": "0.1.0",
+  "description": "检测 AI API 中转站是否真实透传提示词缓存（Claude / OpenAI 协议）",
+  "type": "module",
+  "license": "MIT",
+  "author": "Weifinity",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Weifinity/CacheCheck.git"
+  },
+  "bin": {
+    "cachecheck": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "cli": "node src/cli/main.ts",
+    "sim": "node test/sim/server.ts",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
