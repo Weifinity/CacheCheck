@@ -135,7 +135,10 @@ export async function runCheck(options: RunOptions): Promise<Report> {
         if (result.errorKind === "http" && outcome.status !== null) {
           const message = errorMessage(outcome.json, outcome.text);
           const fatal = fatalFor(outcome.status, redact(message, options.apiKey));
-          if (fatal) throw fatal;
+          if (fatal) {
+            emit({ type: "result", result });
+            throw fatal;
+          }
           if (outcome.status === 400 || outcome.status === 422) {
             // A rejected parameter fails before the upstream processes the
             // prompt, so retrying with a different shape keeps the cache state.

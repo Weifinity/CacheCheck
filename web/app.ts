@@ -273,13 +273,37 @@ function download(): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-async function copy(text: string, status: HTMLElement): Promise<void> {
+// copyLegacy works on plain-http pages, where navigator.clipboard is missing.
+function copyLegacy(text: string): boolean {
+  const area = el("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let ok = false;
   try {
-    await navigator.clipboard.writeText(text);
-    status.textContent = "已复制";
+    ok = document.execCommand("copy");
   } catch {
-    status.textContent = "复制失败，请手动选择文字复制";
+    ok = false;
   }
+  area.remove();
+  return ok;
+}
+
+async function copy(text: string, status: HTMLElement): Promise<void> {
+  let ok = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) ok = copyLegacy(text);
+  status.textContent = ok ? "已复制" : "复制失败，请手动选择文字复制";
 }
 
 form.addEventListener("submit", (event) => {
@@ -295,5 +319,5 @@ $("download").addEventListener("click", download);
 $("copy-summary").addEventListener("click", () => {
   if (lastReport) void copy(shareSummary(lastReport, $<HTMLInputElement>("hide-host").checked), $("copy-status"));
 });
-$("copy-cli").addEventListener("click", () => void copy($("cli-command").textContent ?? "", $("cli-reason")));
+$("copy-cli").addEventListener("click", () => void copy($("cli-command").textContent ?? "", $("cli-copy-status")));
 updateEstimate();
